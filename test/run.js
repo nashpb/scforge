@@ -982,7 +982,7 @@ t('detect: Xcode 27 project.xcproj format is read for the platform', () => {
   put(root, 'Cam.xcodeproj/project.xcproj', '{\n  "settings": { "SDKROOT": "iphoneos" },\n  "watch": { "SDKROOT": "watchos" }\n}\n')
   assert.match(detect(root, { devices: () => [] }).commands.test, /platform=iOS Simulator/)
   put(root, 'Cam.xcodeproj/project.xcproj', '{ "SDKROOT": "iphoneos", "mac": { "SDKROOT" : "macosx" } }\n')
-  assert.match(detect(root).commands.test, /platform=macOS/)
+  assert.match(detect(root, { devices: () => [] }).commands.test, /platform=macOS/)
 })
 
 t('detect: iOS project prefers a connected iPhone over the simulator', () => {
@@ -995,6 +995,13 @@ t('detect: iOS project prefers a connected iPhone over the simulator', () => {
   assert.match(d.note, /00008120-AAAA/)
   assert.match(d.note, /Developer Mode/)
   assert.ok(!/Developer Mode/.test(detect(root, { devices: () => [{ ...dev[0], developerMode: 'enabled' }] }).note))
+})
+
+t('detect: iOS plus macOS project uses a connected iPhone, else macOS', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.xcproj', '{ "a": { "SDKROOT": "iphoneos" }, "b": { "SDKROOT": "macosx" } }\n')
+  assert.match(detect(root, { devices: () => [{ udid: 'X1', name: 'iPhone', developerMode: 'enabled' }] }).commands.test, /platform=iOS,id=X1/)
+  assert.match(detect(root, { devices: () => [] }).commands.test, /platform=macOS/)
 })
 
 t('detect: device probe runs only for iOS projects', () => {

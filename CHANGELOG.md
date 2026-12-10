@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Added
-- Xcode and Swift: `--detect` proposes `xcodebuild` gates for an Xcode project or workspace (shared scheme, macOS or iOS Simulator destination) and `swift build`/`swift test` for a Swift package.
+- Xcode and Swift: `--detect` proposes `xcodebuild` gates for an Xcode project or workspace (shared scheme; a connected iPhone for projects with iOS targets, else macOS or the iOS Simulator) and `swift build`/`swift test` for a Swift package.
 - `gates.test_globs`: configurable locked test paths; defaults now cover Xcode test targets and `*Tests.swift`. An empty list is restored to the defaults.
 - `gates.tail_lines`: output lines a red gate keeps for the build-fixer (default 20).
 - Live view: `live.enabled` and `live.reports` config, `runpulse.json` generated and uninstalled, `/scforge:start` emits RunPulse events. RunPulse is not bundled.
