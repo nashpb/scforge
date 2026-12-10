@@ -20,7 +20,7 @@
       "default": "lite"
     },
     "roles": {
-      "description": "Per-role settings, keyed by role name (planner, sde, sdet, judge, code-reviewer, build-fixer, release).",
+      "description": "Per-role settings, keyed by role name (planner, sde, sdet, judge, code-reviewer, build-fixer, release, security-eng).",
       "type": "object",
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
       "additionalProperties": { "$ref": "#/$defs/role" }

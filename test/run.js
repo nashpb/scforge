@@ -187,6 +187,16 @@ t('generate: writes agents, settings, CLAUDE.md block, ignore line and manifest'
   assert.ok(has(root, '.scforge/generated.json'))
   assert.ok(has(root, '.scforge/CLAUDE.factory.md'))
 })
+t('generate: security-eng is opt-in and renders when enabled', () => {
+  const root = seeded()
+  gen(root)
+  assert.ok(!has(root, '.claude/agents/scforge-security-eng.md'))
+  gen(root, { roles: { 'security-eng': { enabled: true } } })
+  const md = get(root, '.claude/agents/scforge-security-eng.md')
+  assert.match(md, /^---\nname: scforge-security-eng\n/)
+  assert.match(md, /\nmodel: opus\n/)
+  assert.match(md, /Change nothing without the owner's yes/)
+})
 t('generate: a second run changes nothing', () => {
   const root = seeded()
   gen(root)
