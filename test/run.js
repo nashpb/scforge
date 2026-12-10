@@ -9,7 +9,7 @@ const { validate } = require('../lib/schema')
 const { resolve } = require('../lib/resolve')
 const { generate, uninstall } = require('../lib/generate')
 const { factoryRoot } = require('../lib/paths')
-const { detect } = require('../lib/detect')
+const { detect, parseDevices } = require('../lib/detect')
 const { findPack, loadPack, loadPreset } = require('../lib/pack')
 
 const pluginDir = path.resolve(__dirname, '..')
@@ -970,7 +970,7 @@ t('detect: iOS-only Xcode project prefers the workspace and a simulator destinat
   put(root, 'Shop.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
   put(root, 'Shop.xcworkspace/contents.xcworkspacedata', '<Workspace/>\n')
   put(root, 'Package.swift', '// swift-tools-version:6.0\n')
-  const d = detect(root)
+  const d = detect(root, { devices: () => [] })
   assert.strictEqual(d.stack, 'xcode')
   assert.match(d.commands.typecheck, /^xcodebuild build -workspace "Shop\.xcworkspace" -scheme "Shop" -destination 'generic\/platform=iOS Simulator'/)
   assert.match(d.commands.test, /-destination 'platform=iOS Simulator,name=[^']+'/)
@@ -980,9 +980,39 @@ t('detect: iOS-only Xcode project prefers the workspace and a simulator destinat
 t('detect: Xcode 27 project.xcproj format is read for the platform', () => {
   const root = mkdir()
   put(root, 'Cam.xcodeproj/project.xcproj', '{\n  "settings": { "SDKROOT": "iphoneos" },\n  "watch": { "SDKROOT": "watchos" }\n}\n')
-  assert.match(detect(root).commands.test, /platform=iOS Simulator/)
+  assert.match(detect(root, { devices: () => [] }).commands.test, /platform=iOS Simulator/)
   put(root, 'Cam.xcodeproj/project.xcproj', '{ "SDKROOT": "iphoneos", "mac": { "SDKROOT" : "macosx" } }\n')
   assert.match(detect(root).commands.test, /platform=macOS/)
+})
+
+t('detect: iOS project prefers a connected iPhone over the simulator', () => {
+  const root = mkdir()
+  put(root, 'Cam.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  const dev = [{ udid: '00008120-AAAA', name: 'iPhone', developerMode: 'disabled' }]
+  const d = detect(root, { devices: () => dev })
+  assert.match(d.commands.typecheck, /-destination 'generic\/platform=iOS' -quiet$/)
+  assert.match(d.commands.test, /-destination 'platform=iOS,id=00008120-AAAA' -quiet$/)
+  assert.match(d.note, /00008120-AAAA/)
+  assert.match(d.note, /Developer Mode/)
+  assert.ok(!/Developer Mode/.test(detect(root, { devices: () => [{ ...dev[0], developerMode: 'enabled' }] }).note))
+})
+
+t('detect: device probe runs only for iOS projects', () => {
+  const root = mkdir()
+  put(root, 'Mac.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  assert.match(detect(root, { devices: () => { throw new Error('probed') } }).commands.test, /platform=macOS/)
+})
+
+t('detect: parseDevices keeps paired, connected, physical iOS devices only', () => {
+  const dev = (platform, reality, pairing, tunnel, udid) => ({
+    hardwareProperties: { platform, reality, udid, deviceType: 'iPhone' },
+    connectionProperties: { pairingState: pairing, tunnelState: tunnel },
+    deviceProperties: { name: 'Phone ' + udid, developerModeStatus: 'enabled' } })
+  const json = { result: { devices: [
+    dev('iOS', 'physical', 'paired', 'connected', 'A'), dev('watchOS', 'physical', 'paired', 'connected', 'B'),
+    dev('iOS', 'physical', 'unpaired', 'connected', 'C'), dev('iOS', 'physical', 'paired', 'unavailable', 'D')] } }
+  assert.deepStrictEqual(parseDevices(json), [{ udid: 'A', name: 'Phone A', developerMode: 'enabled' }])
+  assert.deepStrictEqual(parseDevices({}), [])
 })
 
 t('round: default test globs lock Xcode and Swift package tests', () => {
