@@ -81,6 +81,25 @@
         }
       }
     },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "Project type from setup's detection (scforge-gen --detect). Nothing detected means node.",
+          "enum": ["node", "xcode", "swift", "python", "go", "rust"]
+        },
+        "xcode": {
+          "description": "Choices setup used to build the xcodebuild gate commands; offered again as defaults on a re-run.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scheme": { "type": "string", "minLength": 1 },
+            "destination": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "gates": {
       "type": "object",
       "additionalProperties": false,

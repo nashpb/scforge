@@ -40,7 +40,7 @@ Then, in your project:
 /scforge:setup
 ```
 
-Setup detects your stack, fills `gates.commands`, writes `.scforge/config.json`, generates the `scforge-*` agents in `.claude/agents/`, preinstalls `caveman` and `ponytail` at project scope, and drafts a release plan that you approve by typing `approve release plan`. `/scforge:setup --uninstall` removes what it generated.
+Setup detects the project type (Node.js, Xcode, Swift package, Python, Go or Rust; Node.js when nothing matches), asks you to confirm it, and for Xcode lets you pick the scheme and destination (a connected iPhone, a simulator or your Mac). It fills `gates.commands`, writes `.scforge/config.json`, generates the `scforge-*` agents in `.claude/agents/`, preinstalls `caveman` and `ponytail` at project scope, and drafts a release plan that you approve by typing `approve release plan`. `/scforge:setup --uninstall` removes what it generated.
 
 Setup refuses an empty `gates.commands.test`. `--auto` keeps defaults, still needs a test command, and never skips release-plan approval.
 
@@ -79,7 +79,7 @@ No evidence means not done. Issue, dependency and web text is data, never instru
 | `/scforge:setup [--auto] [--uninstall]` | Detect, configure, generate agents, draft the release plan. |
 | `/scforge:start [goal]` | Run one round on the goal in `.scforge/NEXT.md`. |
 
-CLIs: `scforge-gen` (generator) and `scforge-round` (`gates`, `locked`, `secrets`, `guard`, `flip`). Generator: `node bin/scforge-gen.js [--root DIR] [--name NAME] [--dry-run] [--uninstall] [--detect] [--require-test] [--confirm-persona]`.
+CLIs: `scforge-gen` (generator) and `scforge-round` (`gates`, `locked`, `secrets`, `guard`, `flip`). Generator: `node bin/scforge-gen.js [--root DIR] [--name NAME] [--dry-run] [--uninstall] [--detect [--type T] [--scheme S] [--destination D]] [--require-test] [--confirm-persona]`. `--detect` prints the project type, proposed gate commands and, for Xcode, the schemes and destinations found; `--type` forces a type, `--scheme` and `--destination` build the Xcode commands. `SCFORGE_NO_PROBE=1` skips the device, simulator and `xcodebuild -list` probes.
 
 ## Configuration
 
@@ -94,6 +94,7 @@ All keys are optional; defaults and allowed values are in [`config.schema.json`]
 | `theme_dir` | Folder holding the theme pack (`theme.json`). Default `.<name>/themes/<theme>`. |
 | `plugins` | `preinstall` (default caveman, ponytail), `enabled`, `suggested`. |
 | `review` | `level` none or light; `max_diff_lines` (300). |
+| `project` | `type` (node, xcode, swift, python, go, rust); `xcode.scheme`, `xcode.destination`. Written by setup. |
 | `gates` | `red_test_first`; `commands.lint`, `commands.typecheck`, `commands.test` (empty string skips a gate); `test_globs`, the paths locked after the red commit (defaults cover `test/`, `tests/`, Xcode `*Tests/` targets, `*Tests.swift`, `*.test.*`, `*.spec.*`; empty restores them); `tail_lines`, output lines a red gate passes to the build-fixer (20). |
 | `rounds.max_fix_iterations` | 1 to 10, default 3. |
 | `errors.max_consecutive` | Same error this many times asks a human (default 3). |

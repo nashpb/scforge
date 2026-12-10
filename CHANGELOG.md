@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- Project type detection: Node.js, Xcode, Swift package, Python, Go, Rust; Node.js when nothing matches (was `unknown`). Saved as `project.type`.
+- `scforge-gen --detect --type T [--scheme S] [--destination D]` forces a type and builds Xcode gate commands from chosen values. Xcode detection lists every scheme (`xcodebuild -list`) and destination (connected iPhones, installed simulators, macOS).
+- `/scforge:setup`: project type question, Xcode section (scheme, destination, `gates.tail_lines`), Xcode blockers (`xcode-select -p`, unreadable project) and to-dos (Developer Mode off, simulator not installed, Node with no `package.json`). `project.xcode.scheme` and `destination` are kept for re-runs.
 - Xcode and Swift: `--detect` proposes `xcodebuild` gates for an Xcode project or workspace (shared scheme; a connected iPhone for projects with iOS targets, else macOS or the iOS Simulator) and `swift build`/`swift test` for a Swift package.
 - `gates.test_globs`: configurable locked test paths; defaults now cover Xcode test targets and `*Tests.swift`. An empty list is restored to the defaults.
 - `gates.tail_lines`: output lines a red gate keeps for the build-fixer (default 20).
