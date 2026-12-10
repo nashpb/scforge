@@ -945,4 +945,85 @@ t('live docs: start.md has event calls and attach line', () => {
   for (const k of ['event suite', 'event stage', 'event end', 'runpulse.mjs attach']) assert.ok(s.includes(k), k)
 })
 
+// Xcode and Swift support: detection, configurable test globs, gate output tail.
+t('detect: Swift package proposes swift build and swift test', () => {
+  const root = mkdir()
+  put(root, 'Package.swift', '// swift-tools-version:6.0\n')
+  assert.deepStrictEqual(detect(root), { stack: 'swift', commands: { lint: '', typecheck: 'swift build', test: 'swift test' } })
+  put(root, '.swiftlint.yml', 'opt_in_rules: []\n')
+  assert.strictEqual(detect(root).commands.lint, 'swiftlint lint --strict --quiet')
+})
+
+t('detect: Xcode project uses the shared scheme and a macOS destination', () => {
+  const root = mkdir()
+  put(root, 'My App.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  put(root, 'My App.xcodeproj/xcshareddata/xcschemes/Recorder.xcscheme', '<Scheme/>\n')
+  const d = detect(root)
+  assert.strictEqual(d.stack, 'xcode')
+  assert.strictEqual(d.commands.typecheck, `xcodebuild build -project "My App.xcodeproj" -scheme "Recorder" -destination 'platform=macOS' -quiet`)
+  assert.strictEqual(d.commands.test, `xcodebuild test -project "My App.xcodeproj" -scheme "Recorder" -destination 'platform=macOS' -quiet`)
+  assert.match(d.note, /scheme/)
+})
+
+t('detect: iOS-only Xcode project prefers the workspace and a simulator destination', () => {
+  const root = mkdir()
+  put(root, 'Shop.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  put(root, 'Shop.xcworkspace/contents.xcworkspacedata', '<Workspace/>\n')
+  put(root, 'Package.swift', '// swift-tools-version:6.0\n')
+  const d = detect(root)
+  assert.strictEqual(d.stack, 'xcode')
+  assert.match(d.commands.typecheck, /^xcodebuild build -workspace "Shop\.xcworkspace" -scheme "Shop" -destination 'generic\/platform=iOS Simulator'/)
+  assert.match(d.commands.test, /-destination 'platform=iOS Simulator,name=[^']+'/)
+  assert.match(d.note, /simctl/)
+})
+
+t('round: default test globs lock Xcode and Swift package tests', () => {
+  const globs = res({}).config.gates.test_globs
+  const changed = ['App/Model.swift', 'MyAppTests/ModelTests.swift', 'MyAppUITests/LaunchTests.swift', 'Tests/CoreTests/ParserTests.swift',
+    'Sub/KitTests/A.swift', 'Sources/Kit/FooTests.swift', 'test/a.js', 'tests/b.py', 'c.test.js', 'web/d.spec.ts']
+  assert.deepStrictEqual(lockedViolations(changed, globs), changed.slice(1))
+})
+
+t('round: ** followed by / also matches zero directories', () => {
+  assert.deepStrictEqual(lockedViolations(['a.test.js', 'x/a.test.js', 'a.js'], ['**/*.test.*']), ['a.test.js', 'x/a.test.js'])
+})
+
+t('resolve: empty gates.test_globs is restored to defaults with a fix', () => {
+  const r = res({ gates: { test_globs: [] } })
+  assert.ok(r.config.gates.test_globs.includes('tests/**'))
+  assert.ok(rules(r).includes('test-globs-empty'))
+  assert.deepStrictEqual(res({ gates: { test_globs: ['spec/**'] } }).config.gates.test_globs, ['spec/**'])
+})
+
+t('round: runGates keeps gates.tail_lines lines of output (default 20)', () => {
+  const node = c => `"${process.execPath}" -e "${c}"`
+  const many = node('for(let i=0;i<100;i++)console.log(i);process.exit(1)')
+  assert.strictEqual(runGates({ test: many }, os.tmpdir()).results[0].tail.split('\n').length, 20)
+  assert.strictEqual(runGates({ test: many }, os.tmpdir(), 60).results[0].tail.split('\n').length, 60)
+  assert.strictEqual(res({}).config.gates.tail_lines, 20)
+})
+
+t('guard: Xcode test target edited after the red commit is refused by default', () => {
+  const { root, g, red } = guardRepo()
+  put(root, 'MyAppTests/ModelTests.swift', 'import Testing\n'); g('add', '.')
+  const r = guardCli(root, red)
+  assert.strictEqual(r.status, 1, r.stderr)
+  assert.deepStrictEqual(JSON.parse(r.stdout).reasons.map(x => x.reason), ['locked'])
+})
+
+t('locked: uses gates.test_globs from config', () => {
+  const { root, g, red } = guardRepo()
+  put(root, '.scforge/config.json', JSON.stringify({ gates: { test_globs: ['spec/**'] } }))
+  put(root, 'spec/a.rb', 'x\n'); g('add', 'spec'); g('commit', '-q', '-m', 'spec')
+  const r = roundCli(root, 'locked', red)
+  assert.strictEqual(r.status, 1, r.stderr)
+  assert.deepStrictEqual(JSON.parse(r.stdout).violations, ['spec/a.rb'])
+})
+
+t('sdet writes only to the configured test paths', () => {
+  const s = get(pluginDir, 'agents/sdet.md')
+  assert.match(s, /gates\.test_globs/)
+  assert.ok(!/Write only under `tests\/`/.test(s))
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
