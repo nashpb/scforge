@@ -9,7 +9,8 @@ const { validate } = require('../lib/schema')
 const { resolve } = require('../lib/resolve')
 const { generate, uninstall } = require('../lib/generate')
 const { factoryRoot } = require('../lib/paths')
-const { detect, parseDevices } = require('../lib/detect')
+const { detect, parseDevices, parseSimulators } = require('../lib/detect')
+const offline = { devices: () => [], simulators: () => [], xcodeSchemes: () => [] }
 const { findPack, loadPack, loadPreset } = require('../lib/pack')
 
 const pluginDir = path.resolve(__dirname, '..')
@@ -311,9 +312,10 @@ t('cli: dry run succeeds, bad config exits 1, name mismatch exits 1', () => {
   assert.match(mismatch.stderr, /does not match folder/)
 })
 
-t('detect: node scripts, python default, unknown', () => {
+t('detect: node scripts, python default, node when nothing matches', () => {
   const root = mkdir()
-  assert.strictEqual(detect(root).stack, 'unknown')
+  assert.deepStrictEqual(detect(root, offline), { stack: 'node', commands: { lint: '', typecheck: '', test: 'npm test' },
+    note: 'No project files found: assumed Node.js. Confirm the test command, or pick another project type.' })
   put(root, 'package.json', '{"scripts":{"test":"x","lint":"y"}}')
   assert.deepStrictEqual(detect(root).commands, { lint: 'npm run lint', typecheck: '', test: 'npm test' })
   const py = mkdir()
@@ -324,7 +326,7 @@ t('detect: node scripts, python default, unknown', () => {
 t('cli: --detect prints JSON, --require-test refuses empty test gate', () => {
   const root = mkdir()
   const cli = (...a) => spawnSync(process.execPath, [path.join(pluginDir, 'bin', 'scforge-gen.js'), '--root', root, ...a], { encoding: 'utf8' })
-  assert.strictEqual(JSON.parse(cli('--detect').stdout).stack, 'unknown')
+  assert.strictEqual(JSON.parse(cli('--detect').stdout).stack, 'node')
   const no = cli('--require-test', '--dry-run')
   assert.strictEqual(no.status, 1)
   assert.match(no.stderr, /gates\.commands\.test is empty/)
@@ -958,7 +960,7 @@ t('detect: Xcode project uses the shared scheme and a macOS destination', () => 
   const root = mkdir()
   put(root, 'My App.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
   put(root, 'My App.xcodeproj/xcshareddata/xcschemes/Recorder.xcscheme', '<Scheme/>\n')
-  const d = detect(root)
+  const d = detect(root, offline)
   assert.strictEqual(d.stack, 'xcode')
   assert.strictEqual(d.commands.typecheck, `xcodebuild build -project "My App.xcodeproj" -scheme "Recorder" -destination 'platform=macOS' -quiet`)
   assert.strictEqual(d.commands.test, `xcodebuild test -project "My App.xcodeproj" -scheme "Recorder" -destination 'platform=macOS' -quiet`)
@@ -970,7 +972,7 @@ t('detect: iOS-only Xcode project prefers the workspace and a simulator destinat
   put(root, 'Shop.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
   put(root, 'Shop.xcworkspace/contents.xcworkspacedata', '<Workspace/>\n')
   put(root, 'Package.swift', '// swift-tools-version:6.0\n')
-  const d = detect(root, { devices: () => [] })
+  const d = detect(root, { ...offline, devices: () => [] })
   assert.strictEqual(d.stack, 'xcode')
   assert.match(d.commands.typecheck, /^xcodebuild build -workspace "Shop\.xcworkspace" -scheme "Shop" -destination 'generic\/platform=iOS Simulator'/)
   assert.match(d.commands.test, /-destination 'platform=iOS Simulator,name=[^']+'/)
@@ -980,34 +982,34 @@ t('detect: iOS-only Xcode project prefers the workspace and a simulator destinat
 t('detect: Xcode 27 project.xcproj format is read for the platform', () => {
   const root = mkdir()
   put(root, 'Cam.xcodeproj/project.xcproj', '{\n  "settings": { "SDKROOT": "iphoneos" },\n  "watch": { "SDKROOT": "watchos" }\n}\n')
-  assert.match(detect(root, { devices: () => [] }).commands.test, /platform=iOS Simulator/)
+  assert.match(detect(root, { ...offline, devices: () => [] }).commands.test, /platform=iOS Simulator/)
   put(root, 'Cam.xcodeproj/project.xcproj', '{ "SDKROOT": "iphoneos", "mac": { "SDKROOT" : "macosx" } }\n')
-  assert.match(detect(root, { devices: () => [] }).commands.test, /platform=macOS/)
+  assert.match(detect(root, { ...offline, devices: () => [] }).commands.test, /platform=macOS/)
 })
 
 t('detect: iOS project prefers a connected iPhone over the simulator', () => {
   const root = mkdir()
   put(root, 'Cam.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
   const dev = [{ udid: '00008120-AAAA', name: 'iPhone', developerMode: 'disabled' }]
-  const d = detect(root, { devices: () => dev })
+  const d = detect(root, { ...offline, devices: () => dev })
   assert.match(d.commands.typecheck, /-destination 'generic\/platform=iOS' -quiet$/)
   assert.match(d.commands.test, /-destination 'platform=iOS,id=00008120-AAAA' -quiet$/)
   assert.match(d.note, /00008120-AAAA/)
   assert.match(d.note, /Developer Mode/)
-  assert.ok(!/Developer Mode/.test(detect(root, { devices: () => [{ ...dev[0], developerMode: 'enabled' }] }).note))
+  assert.ok(!/Developer Mode/.test(detect(root, { ...offline, devices: () => [{ ...dev[0], developerMode: 'enabled' }] }).note))
 })
 
 t('detect: iOS plus macOS project uses a connected iPhone, else macOS', () => {
   const root = mkdir()
   put(root, 'Duo.xcodeproj/project.xcproj', '{ "a": { "SDKROOT": "iphoneos" }, "b": { "SDKROOT": "macosx" } }\n')
-  assert.match(detect(root, { devices: () => [{ udid: 'X1', name: 'iPhone', developerMode: 'enabled' }] }).commands.test, /platform=iOS,id=X1/)
-  assert.match(detect(root, { devices: () => [] }).commands.test, /platform=macOS/)
+  assert.match(detect(root, { ...offline, devices: () => [{ udid: 'X1', name: 'iPhone', developerMode: 'enabled' }] }).commands.test, /platform=iOS,id=X1/)
+  assert.match(detect(root, { ...offline, devices: () => [] }).commands.test, /platform=macOS/)
 })
 
 t('detect: device probe runs only for iOS projects', () => {
   const root = mkdir()
   put(root, 'Mac.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
-  assert.match(detect(root, { devices: () => { throw new Error('probed') } }).commands.test, /platform=macOS/)
+  assert.match(detect(root, { ...offline, devices: () => { throw new Error('probed') } }).commands.test, /platform=macOS/)
 })
 
 t('detect: parseDevices keeps paired, connected, physical iOS devices only', () => {
@@ -1069,6 +1071,80 @@ t('sdet writes only to the configured test paths', () => {
   const s = get(pluginDir, 'agents/sdet.md')
   assert.match(s, /gates\.test_globs/)
   assert.ok(!/Write only under `tests\/`/.test(s))
+})
+
+t('detect: Xcode reports scheme and destination choices', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.xcproj', '{ "a": { "SDKROOT": "iphoneos" }, "b": { "SDKROOT": "macosx" } }\n')
+  put(root, 'Duo.xcodeproj/xcshareddata/xcschemes/Duo.xcscheme', '<Scheme/>\n')
+  const d = detect(root, { devices: () => [{ udid: 'U1', name: 'Phone', developerMode: 'enabled' }],
+    simulators: () => ['iPhone 18'], xcodeSchemes: () => ['Duo', 'Duo Mac'] })
+  assert.deepStrictEqual(d.xcode.schemes, ['Duo', 'Duo Mac'])
+  assert.strictEqual(d.xcode.scheme, 'Duo')
+  assert.strictEqual(d.xcode.container, '-project "Duo.xcodeproj"')
+  assert.deepStrictEqual(d.xcode.destinations.map(x => x.destination),
+    ['platform=iOS,id=U1', 'platform=iOS Simulator,name=iPhone 18', 'platform=macOS'])
+  assert.strictEqual(d.xcode.destination, 'platform=iOS,id=U1')
+  assert.match(d.xcode.destinations[0].label, /Phone/)
+})
+
+t('detect: an available simulator replaces the iPhone 17 guess', () => {
+  const root = mkdir()
+  put(root, 'Shop.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  const d = detect(root, { ...offline, simulators: () => ['iPhone 18 Pro'] })
+  assert.match(d.commands.test, /-destination 'platform=iOS Simulator,name=iPhone 18 Pro'/)
+  assert.ok(!/iPhone 17/.test(d.note))
+})
+
+t('detect: --type xcode with scheme and destination builds the gate commands', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  const go = (destination) => detect(root, { ...offline, type: 'xcode', scheme: 'Duo Mac', destination })
+  assert.strictEqual(go('platform=macOS').commands.test, `xcodebuild test -project "Duo.xcodeproj" -scheme "Duo Mac" -destination 'platform=macOS' -quiet`)
+  assert.match(go('platform=iOS,id=Z9').commands.typecheck, /-destination 'generic\/platform=iOS' -quiet$/)
+  assert.match(go('platform=iOS Simulator,name=iPad Air').commands.typecheck, /-destination 'generic\/platform=iOS Simulator' -quiet$/)
+  assert.strictEqual(go('platform=iOS,id=Z9').xcode.destination, 'platform=iOS,id=Z9')
+})
+
+t('detect: --type forces a stack; impossible or unknown types throw', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  assert.deepStrictEqual(detect(root, { ...offline, type: 'node' }).commands, { lint: '', typecheck: '', test: 'npm test' })
+  assert.throws(() => detect(mkdir(), { ...offline, type: 'xcode' }), /no \.xcodeproj or \.xcworkspace/)
+  assert.throws(() => detect(root, { ...offline, type: 'cobol' }), /type must be one of node, xcode/)
+})
+
+t('detect: parseSimulators keeps available iPhones, newest runtime first', () => {
+  const json = { devices: {
+    'com.apple.CoreSimulator.SimRuntime.iOS-26-0': [{ name: 'iPhone 16', isAvailable: true }],
+    'com.apple.CoreSimulator.SimRuntime.iOS-27-2': [{ name: 'iPhone 18', isAvailable: true }, { name: 'iPad Air', isAvailable: true }, { name: 'iPhone 18 Pro', isAvailable: false }],
+    'com.apple.CoreSimulator.SimRuntime.watchOS-12-0': [{ name: 'Apple Watch', isAvailable: true }] } }
+  assert.deepStrictEqual(parseSimulators(json), ['iPhone 18', 'iPhone 16'])
+  assert.deepStrictEqual(parseSimulators({}), [])
+})
+
+t('cli: --detect --type xcode --scheme --destination prints commands; bad type exits 1', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  const cli = (...a) => spawnSync(process.execPath, [path.join(pluginDir, 'bin', 'scforge-gen.js'), '--root', root, ...a],
+    { encoding: 'utf8', env: { ...process.env, SCFORGE_NO_PROBE: '1' } })
+  const r = cli('--detect', '--type', 'xcode', '--scheme', 'Duo', '--destination', 'platform=macOS')
+  assert.strictEqual(r.status, 0, r.stderr)
+  assert.strictEqual(JSON.parse(r.stdout).commands.test, `xcodebuild test -project "Duo.xcodeproj" -scheme "Duo" -destination 'platform=macOS' -quiet`)
+  const bad = cli('--detect', '--type', 'cobol')
+  assert.strictEqual(bad.status, 1)
+  assert.match(bad.stderr, /type must be one of/)
+})
+
+t('schema: project.type, project.xcode.scheme and destination', () => {
+  assert.deepStrictEqual(validate(schema, { project: { type: 'xcode', xcode: { scheme: 'Duo', destination: 'platform=macOS' } } }), [])
+  assert.ok(validate(schema, { project: { type: 'cobol' } }).length)
+})
+
+t('setup.md: project type question and Xcode section', () => {
+  const s = get(pluginDir, 'commands/setup.md')
+  for (const k of ['project.type', '--type', 'project.xcode.scheme', 'project.xcode.destination', 'xcodebuild -list', 'xcode-select -p', 'Developer Mode', 'assumed Node.js', 'npm init -y'])
+    assert.ok(s.includes(k), k)
 })
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
