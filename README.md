@@ -94,7 +94,7 @@ All keys are optional; defaults and allowed values are in [`config.schema.json`]
 | `theme_dir` | Folder holding the theme pack (`theme.json`). Default `.<name>/themes/<theme>`. |
 | `plugins` | `preinstall` (default caveman, ponytail), `enabled`, `suggested`. |
 | `review` | `level` none or light; `max_diff_lines` (300). |
-| `gates` | `red_test_first`; `commands.lint`, `commands.typecheck`, `commands.test`. Empty string skips a gate. |
+| `gates` | `red_test_first`; `commands.lint`, `commands.typecheck`, `commands.test` (empty string skips a gate); `test_globs`, the paths locked after the red commit (defaults cover `test/`, `tests/`, Xcode `*Tests/` targets, `*Tests.swift`, `*.test.*`, `*.spec.*`; empty restores them); `tail_lines`, output lines a red gate passes to the build-fixer (20). |
 | `rounds.max_fix_iterations` | 1 to 10, default 3. |
 | `errors.max_consecutive` | Same error this many times asks a human (default 3). |
 | `autonomy` | `decisions` suggest/plan/auto; `boundary` local-only or feature-branch; `limits`; `stop_on`; `human_gates`. |

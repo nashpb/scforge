@@ -977,6 +977,14 @@ t('detect: iOS-only Xcode project prefers the workspace and a simulator destinat
   assert.match(d.note, /simctl/)
 })
 
+t('detect: Xcode 27 project.xcproj format is read for the platform', () => {
+  const root = mkdir()
+  put(root, 'Cam.xcodeproj/project.xcproj', '{\n  "settings": { "SDKROOT": "iphoneos" },\n  "watch": { "SDKROOT": "watchos" }\n}\n')
+  assert.match(detect(root).commands.test, /platform=iOS Simulator/)
+  put(root, 'Cam.xcodeproj/project.xcproj', '{ "SDKROOT": "iphoneos", "mac": { "SDKROOT" : "macosx" } }\n')
+  assert.match(detect(root).commands.test, /platform=macOS/)
+})
+
 t('round: default test globs lock Xcode and Swift package tests', () => {
   const globs = res({}).config.gates.test_globs
   const changed = ['App/Model.swift', 'MyAppTests/ModelTests.swift', 'MyAppUITests/LaunchTests.swift', 'Tests/CoreTests/ParserTests.swift',

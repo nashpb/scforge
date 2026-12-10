@@ -15,7 +15,6 @@ const { runGates, decide, lockedViolations, guardReasons, flipPasses, checkVerdi
 const argv = process.argv.slice(2)
 const opt = f => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : null)
 const pluginDir = path.resolve(__dirname, '..')
-const TEST_GLOBS = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*']
 
 function main() {
   const [cmd, arg] = argv
@@ -44,7 +43,7 @@ function main() {
     const config = loadConfig()
     const roundId = opt('--round') || savedId()
     const prev = !argv.includes('--reset') && fs.existsSync(stateFile) ? readJson(stateFile) : { fixRounds: 0, seen: [] }
-    const gates = runGates(config.gates.commands, process.cwd())
+    const gates = runGates(config.gates.commands, process.cwd(), config.gates.tail_lines)
     const { next, state } = decide(gates, prev)
     const emit = emitter(config)
     for (const g of gates.results) emit(...gateEvents(g, g.code !== 0 && prev.fixRounds > 0 ? 'retry' : undefined))
@@ -56,7 +55,7 @@ function main() {
   if (cmd === 'locked') {
     if (!arg) throw new Error('locked needs the red commit sha')
     const changed = execFileSync('git', ['diff', '--name-only', `${arg}..HEAD`], { encoding: 'utf8' }).split('\n').filter(Boolean)
-    const bad = lockedViolations(changed, TEST_GLOBS)
+    const bad = lockedViolations(changed, loadConfig().gates.test_globs)
     console.log(JSON.stringify({ violations: bad }))
     return bad.length ? 1 : 0
   }
@@ -98,7 +97,7 @@ function main() {
     const reasons = guardReasons({
       diff: git('diff', '--cached', '-U0'),
       redChanged: arg && !arg.startsWith('--') ? git('diff', '--cached', '--name-only', arg).split('\n').filter(Boolean) : null,
-      lockedGlobs: TEST_GLOBS,
+      lockedGlobs: loadConfig().gates.test_globs,
       maxLines,
     })
     console.log(JSON.stringify({ reasons }))

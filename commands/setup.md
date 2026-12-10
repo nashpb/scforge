@@ -18,13 +18,13 @@ Run `GEN --uninstall`. Print its output. Stop.
 
 ## Setup
 1. **Question tool.** First of all, check that `AskUserQuestion` is callable. If its schema is not loaded, load it with ToolSearch `select:AskUserQuestion`. If it is still unavailable, add a to-do and ask every question below as plain chat text. Nothing needs installing.
-2. **Detect.** Run `GEN --detect`. It prints `{stack, commands:{lint,typecheck,test}}` for this repo. If `.scforge/config.json` exists, read it: its values are the defaults for every question below, and answering "keep" changes nothing.
+2. **Detect.** Run `GEN --detect`. It prints `{stack, commands:{lint,typecheck,test}}` for this repo, plus a `note` for Xcode. Show the note: the Xcode scheme and simulator are guesses to confirm. If `.scforge/config.json` exists, read it: its values are the defaults for every question below, and answering "keep" changes nothing.
 3. **Ask, one section at a time.** Each section below is one `AskUserQuestion` call (max 4 questions; split a bigger section across two calls). Put the current value or preset default first, marked "(Recommended)". With `--auto`, skip every section and keep defaults, except the test command in section 1. Ask nothing outside its section.
 4. **Write** `.scforge/config.json` (JSON, only keys that differ from the preset). Show a short summary of what changed, section by section.
 5. **Test command check.** If `gates.commands.test` is still empty, it is a blocker. Never continue without it.
 
 ### Section 1: Project and gates
-`gates.commands.lint`, `gates.commands.typecheck`, `gates.commands.test` (offer the detected command, or Other to type one), `gates.red_test_first`. The test command is required: if it is empty after the answers, ask again. With `--auto`, stop and say a test command is needed.
+`gates.commands.lint`, `gates.commands.typecheck`, `gates.commands.test` (offer the detected command, or Other to type one), `gates.red_test_first`. For stack `xcode` also offer `gates.tail_lines` 80. The test command is required: if it is empty after the answers, ask again. With `--auto`, stop and say a test command is needed.
 ### Section 2: Roles
 `preset`, which optional roles to enable (`sdet`, `release`), and the `model` and `effort` of `judge` and `sde`.
 ### Section 3: Review and fix loop
