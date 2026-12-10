@@ -89,7 +89,7 @@ All keys are optional; defaults and allowed values are in [`config.schema.json`]
 |---|---|
 | `name` | Folder, markers and ignore entry name (default `scforge`). |
 | `preset` | `lite` (built in), or `<pack>:<name>` from a theme pack. |
-| `roles.<role>` | `enabled`, `model`, `effort`, `skills`, `tools`, `compact.window`. Roles: planner, sde, sdet, judge, code-reviewer, build-fixer, release. |
+| `roles.<role>` | `enabled`, `model`, `effort`, `skills`, `tools`, `compact.window`. Roles: planner, sde, sdet, judge, code-reviewer, build-fixer, release, security-eng (opt-in Windows host audit, off by default). |
 | `persona`, `theme`, `mascot` | Optional character layer, see below. |
 | `theme_dir` | Folder holding the theme pack (`theme.json`). Default `.<name>/themes/<theme>`. |
 | `plugins` | `preinstall` (default caveman, ponytail), `enabled`, `suggested`. |

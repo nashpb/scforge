@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `security-eng` role template: a Windows security engineer that audits and cleans a host from evidence. Opt-in, off by default, not part of the round.
 - Live view: `live.enabled` and `live.reports` config, `runpulse.json` generated and uninstalled, `/scforge:start` emits RunPulse events. RunPulse is not bundled.
 
 ## [0.1.0] - 2026-10-20
