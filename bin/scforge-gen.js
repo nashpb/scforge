@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
-// Usage: scforge-gen [--root DIR] [--name NAME] [--dry-run] [--uninstall] [--detect] [--require-test] [--confirm-persona]
+// Usage: scforge-gen [--root DIR] [--name NAME] [--dry-run] [--uninstall] [--require-test] [--confirm-persona]
+//        scforge-gen --detect [--type node|xcode|swift|python|go|rust] [--scheme NAME] [--destination SPEC]
 const fs = require('fs')
 const path = require('path')
 const { validate } = require('../lib/schema')
@@ -19,7 +20,8 @@ const dryRun = argv.includes('--dry-run')
 function main() {
   const root = opt('--root') ? path.resolve(opt('--root')) : factoryRoot(process.cwd())
   if (argv.includes('--detect')) {
-    console.log(JSON.stringify(detect(root)))
+    const pick = { type: opt('--type'), scheme: opt('--scheme'), destination: opt('--destination') }
+    console.log(JSON.stringify(detect(root, Object.fromEntries(Object.entries(pick).filter(([, v]) => v)))))
     return 0
   }
   let result

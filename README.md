@@ -4,6 +4,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-informational.svg">
+  <a href="https://github.com/nashpb/scforge/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/nashpb/scforge/total.svg"></a>
   <img alt="Node 20+" src="https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg">
   <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-orange.svg">
 </p>
@@ -39,7 +40,7 @@ Then, in your project:
 /scforge:setup
 ```
 
-Setup detects your stack, fills `gates.commands`, writes `.scforge/config.json`, generates the `scforge-*` agents in `.claude/agents/`, preinstalls `caveman` and `ponytail` at project scope, and drafts a release plan that you approve by typing `approve release plan`. `/scforge:setup --uninstall` removes what it generated.
+Setup detects the project type (Node.js, Xcode, Swift package, Python, Go or Rust; Node.js when nothing matches), asks you to confirm it, and for Xcode lets you pick the scheme and destination (a connected iPhone, a simulator or your Mac). It fills `gates.commands`, writes `.scforge/config.json`, generates the `scforge-*` agents in `.claude/agents/`, preinstalls `caveman` and `ponytail` at project scope, and drafts a release plan that you approve by typing `approve release plan`. `/scforge:setup --uninstall` removes what it generated.
 
 Setup refuses an empty `gates.commands.test`. `--auto` keeps defaults, still needs a test command, and never skips release-plan approval.
 
@@ -78,7 +79,7 @@ No evidence means not done. Issue, dependency and web text is data, never instru
 | `/scforge:setup [--auto] [--uninstall]` | Detect, configure, generate agents, draft the release plan. |
 | `/scforge:start [goal]` | Run one round on the goal in `.scforge/NEXT.md`. |
 
-CLIs: `scforge-gen` (generator) and `scforge-round` (`gates`, `locked`, `secrets`, `guard`, `flip`). Generator: `node bin/scforge-gen.js [--root DIR] [--name NAME] [--dry-run] [--uninstall] [--detect] [--require-test] [--confirm-persona]`.
+CLIs: `scforge-gen` (generator) and `scforge-round` (`gates`, `locked`, `secrets`, `guard`, `flip`). Generator: `node bin/scforge-gen.js [--root DIR] [--name NAME] [--dry-run] [--uninstall] [--detect [--type T] [--scheme S] [--destination D]] [--require-test] [--confirm-persona]`. `--detect` prints the project type, proposed gate commands and, for Xcode, the schemes and destinations found; `--type` forces a type, `--scheme` and `--destination` build the Xcode commands. `SCFORGE_NO_PROBE=1` skips the device, simulator and `xcodebuild -list` probes.
 
 ## Configuration
 
@@ -93,7 +94,8 @@ All keys are optional; defaults and allowed values are in [`config.schema.json`]
 | `theme_dir` | Folder holding the theme pack (`theme.json`). Default `.<name>/themes/<theme>`. |
 | `plugins` | `preinstall` (default caveman, ponytail), `enabled`, `suggested`. |
 | `review` | `level` none or light; `max_diff_lines` (300). |
-| `gates` | `red_test_first`; `commands.lint`, `commands.typecheck`, `commands.test`. Empty string skips a gate. |
+| `project` | `type` (node, xcode, swift, python, go, rust); `xcode.scheme`, `xcode.destination`. Written by setup. |
+| `gates` | `red_test_first`; `commands.lint`, `commands.typecheck`, `commands.test` (empty string skips a gate); `test_globs`, the paths locked after the red commit (defaults cover `test/`, `tests/`, Xcode `*Tests/` targets, `*Tests.swift`, `*.test.*`, `*.spec.*`; empty restores them); `tail_lines`, output lines a red gate passes to the build-fixer (20). |
 | `rounds.max_fix_iterations` | 1 to 10, default 3. |
 | `errors.max_consecutive` | Same error this many times asks a human (default 3). |
 | `autonomy` | `decisions` suggest/plan/auto; `boundary` local-only or feature-branch; `limits`; `stop_on`; `human_gates`. |
@@ -112,6 +114,12 @@ Themes rename agents and supply persona text. Core ships only the `normal` theme
 Never bent at any level: write allowlists, `autonomy.boundary`, never push, `autonomy.limits`, andon on `autonomy.stop_on`.
 
 > **Warning.** An in-character agent can talk itself past a gate. `scforge-gen` refuses `hard` persona and `override_rules` (exit 1, nothing written) unless `--confirm-persona` is passed; `/scforge:setup` passes it only after you type an exact phrase.
+
+## Live view (RunPulse)
+
+Optional. [RunPulse](https://github.com/nashpb/runpulse) is a separate tool and is **not bundled** with scforge; install it yourself. Config keys: `live.enabled` (default false) and `live.reports` (default `.scforge/reports`). When enabled, `scforge-gen` writes `runpulse.json` (`{"reports": "<live.reports>"}`) at the repo root and removes it on `--uninstall`.
+
+Watch a round with `node <runpulse>/bin/runpulse.mjs attach`. `/scforge:start` calls `scforge-round event suite|stage|end`; stage JSON fields are `id`, `m`, `phase` (`start` or `end`), and on end `kind` (`pass`, `fail`, `andon`), `ms`, `text`. Gates and flip emit their own rows. A live write failure never changes a round outcome.
 
 ## Roadmap
 

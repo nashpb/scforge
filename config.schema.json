@@ -81,6 +81,25 @@
         }
       }
     },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "Project type from setup's detection (scforge-gen --detect). Nothing detected means node.",
+          "enum": ["node", "xcode", "swift", "python", "go", "rust"]
+        },
+        "xcode": {
+          "description": "Choices setup used to build the xcodebuild gate commands; offered again as defaults on a re-run.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scheme": { "type": "string", "minLength": 1 },
+            "destination": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "gates": {
       "type": "object",
       "additionalProperties": false,
@@ -95,6 +114,20 @@
             "typecheck": { "type": "string", "default": "" },
             "test": { "type": "string", "default": "" }
           }
+        },
+        "test_globs": {
+          "description": "Paths locked after the red commit and the only paths the sdet may write. Case-sensitive; ** spans directories. Empty is restored to the defaults.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "default": ["test/**", "tests/**", "**/*Tests/**", "**/*Tests.swift", "**/*.test.*", "**/*.spec.*"]
+        },
+        "tail_lines": {
+          "description": "Lines of output kept from a failed gate for the build-fixer. Raise it for xcodebuild, whose errors sit above a long summary.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 20
         }
       }
     },
@@ -185,6 +218,14 @@
         "enabled": { "type": "boolean", "default": true },
         "threshold_pct": { "description": "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE; settings-env path untested (step0 open question 1).", "type": "integer", "minimum": 1, "maximum": 100, "default": 70 },
         "strategy": { "enum": ["auto", "handoff"], "default": "auto" }
+      }
+    },
+    "live": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "reports": { "type": "string", "default": ".scforge/reports" }
       }
     },
     "history": {

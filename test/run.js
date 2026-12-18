@@ -9,7 +9,8 @@ const { validate } = require('../lib/schema')
 const { resolve } = require('../lib/resolve')
 const { generate, uninstall } = require('../lib/generate')
 const { factoryRoot } = require('../lib/paths')
-const { detect } = require('../lib/detect')
+const { detect, parseDevices, parseSimulators } = require('../lib/detect')
+const offline = { devices: () => [], simulators: () => [], xcodeSchemes: () => [] }
 const { findPack, loadPack, loadPreset } = require('../lib/pack')
 
 const pluginDir = path.resolve(__dirname, '..')
@@ -311,9 +312,10 @@ t('cli: dry run succeeds, bad config exits 1, name mismatch exits 1', () => {
   assert.match(mismatch.stderr, /does not match folder/)
 })
 
-t('detect: node scripts, python default, unknown', () => {
+t('detect: node scripts, python default, node when nothing matches', () => {
   const root = mkdir()
-  assert.strictEqual(detect(root).stack, 'unknown')
+  assert.deepStrictEqual(detect(root, offline), { stack: 'node', commands: { lint: '', typecheck: '', test: 'npm test' },
+    note: 'No project files found: assumed Node.js. Confirm the test command, or pick another project type.' })
   put(root, 'package.json', '{"scripts":{"test":"x","lint":"y"}}')
   assert.deepStrictEqual(detect(root).commands, { lint: 'npm run lint', typecheck: '', test: 'npm test' })
   const py = mkdir()
@@ -324,7 +326,7 @@ t('detect: node scripts, python default, unknown', () => {
 t('cli: --detect prints JSON, --require-test refuses empty test gate', () => {
   const root = mkdir()
   const cli = (...a) => spawnSync(process.execPath, [path.join(pluginDir, 'bin', 'scforge-gen.js'), '--root', root, ...a], { encoding: 'utf8' })
-  assert.strictEqual(JSON.parse(cli('--detect').stdout).stack, 'unknown')
+  assert.strictEqual(JSON.parse(cli('--detect').stdout).stack, 'node')
   const no = cli('--require-test', '--dry-run')
   assert.strictEqual(no.status, 1)
   assert.match(no.stderr, /gates\.commands\.test is empty/)
@@ -562,6 +564,16 @@ t('config schema: theme_dir and pack presets', () => {
   assert.ok(res({ preset: 'Bad:x' }).errors.length)
   assert.deepStrictEqual(res({ preset: 'demo:max' }).errors, [])
 })
+t('schema: live block accepted, bad types and unknown keys rejected, default off', () => {
+  assert.deepStrictEqual(validate(schema, { live: { enabled: true, reports: 'out/r' } }), [])
+  assert.ok(validate(schema, { live: { enabled: 'yes' } }).length)
+  assert.ok(validate(schema, { live: { reports: 5 } }).length)
+  assert.match(validate(schema, { live: { port: 1 } })[0], /unknown key/)
+  const r = res({})
+  assert.deepStrictEqual(r.errors, [])
+  assert.strictEqual(r.config.live.enabled, false)
+  assert.strictEqual(r.config.live.reports, '.scforge/reports')
+})
 t('start.md names agents by role, not hardcoded', () => {
   assert.ok(!/scforge-(planner|sde|build-fixer|judge)/.test(get(pluginDir, 'commands/start.md')))
 })
@@ -741,6 +753,398 @@ t('round workflow: no hardcoded agent names or gate commands', () => {
 t('round workflow: old judge/round.workflow.js removed, docs line fixed', () => {
   assert.ok(!fs.existsSync(path.join(pluginDir, 'judge/round.workflow.js')))
   assert.ok(!get(pluginDir, 'docs/plan/START-HERE.md').includes('judge/round.workflow.js'))
+})
+
+t('setup.md: numbered steps each start their own line', () => {
+  assert.ok(!/[^\s][ \t]*[0-9]+\. \*\*/.test(get(pluginDir, 'commands/setup.md')))
+})
+
+t('setup.md: step 1 checks AskUserQuestion, questions come in sections', () => {
+  const s = get(pluginDir, 'commands/setup.md')
+  assert.ok(/allowed-tools:.*AskUserQuestion/.test(s))
+  assert.ok(/1\. \*\*Question tool\.\*\*/.test(s))
+  assert.ok(s.indexOf('Question tool') < s.indexOf('**Detect.**'))
+  assert.ok(s.split('### Section ').length - 1 >= 6)
+})
+
+t('setup.md and doctor resolve main checkout root and pass --root', () => {
+  for (const f of ['commands/setup.md', 'skills/doctor/SKILL.md']) {
+    const s = get(pluginDir, f)
+    assert.ok(s.includes('git-common-dir') && s.includes('--root'), f)
+  }
+})
+
+t('doctor Branch check uses the current worktree branch', () => {
+  assert.ok(get(pluginDir, 'skills/doctor/SKILL.md').includes('git branch --show-current'))
+})
+
+t('setup.md re-run: step 7 skips installed plugins and notes user scope, step 8 skips when approval not pending', () => {
+  const s = get(pluginDir, 'commands/setup.md')
+  const s7 = s.slice(s.indexOf('7. **Preinstall'), s.indexOf('8. **Release plan'))
+  const s8 = s.slice(s.indexOf('8. **Release plan'), s.indexOf('9. **Re-run'))
+  assert.ok(/already installed/.test(s7) && /user scope/.test(s7) && /claude plugin uninstall/.test(s7))
+  assert.ok(/not `pending`/.test(s8) && /skip/i.test(s8))
+})
+
+const live = () => require('../lib/live')
+t('live: suite, info, suite-end events match contract', () => {
+  const L = live()
+  const planned = [{ cls: 'gate', m: 'lint', desc: 'd', groups: ['g'] }]
+  const s = L.suiteEvent({ name: 'r1', runId: 'r1', planned, xml: 'x.xml', env: 'dev', threads: 1, parallel: false })
+  assert.strictEqual(typeof s.ts, 'number')
+  assert.deepStrictEqual([s.t, s.name, s.xml, s.env, s.runId, s.threads, s.parallel], ['suite', 'r1', 'x.xml', 'dev', 'r1', 1, false])
+  assert.deepStrictEqual(s.planned, planned)
+  const i = L.infoEvent('branch', 'feat/x')
+  assert.deepStrictEqual([i.t, i.k, i.v, typeof i.ts], ['info', 'branch', 'feat/x', 'number'])
+  const e = L.suiteEndEvent('r1')
+  assert.deepStrictEqual([e.t, e.name, typeof e.ts], ['suite-end', 'r1', 'number'])
+})
+t('live: start/end/note events and gate rows', () => {
+  const L = live()
+  const st = L.startEvent({ id: 'x', cls: 'stage', m: 'plan', params: '', thread: 'main' })
+  assert.deepStrictEqual([st.t, st.id, st.cls, st.m, st.thread, typeof st.ts], ['start', 'x', 'stage', 'plan', 'main', 'number'])
+  const en = L.endEvent({ id: 'x', kind: 'pass', ms: 5 })
+  assert.deepStrictEqual([en.t, en.id, en.status, en.ms, typeof en.ts], ['end', 'x', 'PASS', 5, 'number'])
+  assert.strictEqual(L.endEvent({ id: 'x', kind: 'retry', ms: 1, text: 'y' }).status, 'RETRY')
+  assert.strictEqual(L.endEvent({ id: 'x', kind: 'skip', ms: 0 }).status, 'SKIP')
+  const an = L.endEvent({ id: 'x', kind: 'andon', ms: 1, text: 'same failure twice' })
+  assert.deepStrictEqual([an.status, an.error], ['FAIL', 'same failure twice'])
+  const n = L.noteEvent('x', 'k', 'v')
+  assert.deepStrictEqual([n.t, n.id, n.k, n.v, typeof n.ts], ['note', 'x', 'k', 'v', 'number'])
+  const [a, b] = L.gateEvents({ name: 'lint', code: 0, tail: '', ms: 7 })
+  assert.deepStrictEqual([a.t, a.id, a.cls, a.m], ['start', 'gate:lint', 'gate', 'lint'])
+  assert.deepStrictEqual([b.t, b.id, b.status, b.ms], ['end', 'gate:lint', 'PASS', 7])
+  const f = L.gateEvents({ name: 'test', code: 1, tail: 'boom', ms: 2 })[1]
+  assert.deepStrictEqual([f.status, f.error], ['FAIL', 'boom'])
+  assert.strictEqual(L.gateEvents({ name: 'test', code: 1, tail: 'x' }, 'retry')[1].status, 'RETRY')
+  assert.strictEqual(L.gateEvents({ name: 'test' }, 'skip')[1].status, 'SKIP')
+})
+t('live: feature and verdict end events', () => {
+  const L = live()
+  const p = L.featureEvent('f1', 'pass')
+  assert.deepStrictEqual([p.t, p.id, p.status], ['end', 'feature:f1', 'PASS'])
+  assert.strictEqual(L.verdictEvent('f1', 'pass').status, 'PASS')
+  const v = L.verdictEvent('f1', 'fail', 'nope')
+  assert.deepStrictEqual([v.id, v.status, v.error], ['feature:f1', 'FAIL', 'nope'])
+  const an = L.featureEvent('f1', 'andon', 'same failure twice')
+  assert.deepStrictEqual([an.status, an.error], ['FAIL', 'same failure twice'])
+  const st = L.featureStartEvent('f1')
+  assert.deepStrictEqual([st.t, st.id, st.cls, st.m], ['start', 'feature:f1', 'feature', 'f1'])
+})
+t('live: error trimmed to gate tail, secret not emitted', () => {
+  const L = live()
+  const long = Array.from({ length: 50 }, (_, i) => `line${i}`).join('\n')
+  const e = L.gateEvents({ name: 'test', code: 1, tail: long })[1].error
+  assert.ok(e.includes('line49') && !e.includes('line0\n') && e.split('\n').length <= 20)
+  const key = 'AKIA' + 'ABCDEFGHIJKLMNOP'
+  const bad = L.gateEvents({ name: 'test', code: 1, tail: `oops\n${key}` })[1]
+  assert.ok(!JSON.stringify(bad).includes(key))
+})
+t('live: append writes jsonl, mkdir -p, swallows failure', () => {
+  const L = live()
+  const root = mkdir()
+  const ev = L.noteEvent('x', 'k', 'hi')
+  assert.ok(L.append(path.join(root, 'a', 'b'), 'r1', ev) !== false)
+  assert.deepStrictEqual(JSON.parse(get(root, 'a/b/r1/live.jsonl').trim()), ev)
+  put(root, 'file', 'x')
+  const orig = console.error
+  console.error = () => {}
+  try { assert.strictEqual(L.append(path.join(root, 'file'), 'r1', ev), false) } finally { console.error = orig }
+})
+
+const wireRoot = (liveOn, lintCode = 0) => {
+  const root = mkdir()
+  put(root, '.scforge/config.json', JSON.stringify({ live: { enabled: liveOn }, gates: { commands: { lint: `node -e "process.exit(${lintCode})"`, test: 'node -e "process.exit(0)"' } } }))
+  put(root, '.scforge/state/features.json', JSON.stringify({ features: [{ id: 'f1', passes: false }] }))
+  return root
+}
+const liveRows = root => get(root, '.scforge/reports/r1/live.jsonl').trim().split('\n').map(l => JSON.parse(l))
+t('live wire: live off writes nothing', () => {
+  const root = wireRoot(false)
+  assert.strictEqual(roundCli(root, 'gates', '--root', root, '--round', 'r1').status, 0)
+  put(root, 'v.json', '{"feature":"f1","verdict":"pass"}')
+  assert.strictEqual(roundCli(root, 'flip', 'v.json', '--root', root, '--round', 'r1').status, 0)
+  assert.strictEqual(roundCli(root, 'event', 'note', '{"id":"x","k":"a","v":"b"}', '--root', root, '--round', 'r1').status, 0)
+  assert.ok(!has(root, '.scforge/reports'))
+})
+t('live wire: live on gates yields PASS rows, no round id writes nothing', () => {
+  const root = wireRoot(true)
+  assert.strictEqual(roundCli(root, 'gates', '--root', root).status, 0)
+  assert.ok(!has(root, '.scforge/reports'))
+  assert.strictEqual(roundCli(root, 'gates', '--root', root, '--round', 'r1').status, 0)
+  const rows = liveRows(root)
+  assert.deepStrictEqual(rows.map(r => r.t + ':' + r.id), ['start:gate:lint', 'end:gate:lint', 'start:gate:test', 'end:gate:test'])
+  assert.deepStrictEqual(rows.filter(r => r.t === 'end').map(r => r.status), ['PASS', 'PASS'])
+  assert.ok(rows.every(r => typeof r.ts === 'number') && rows.filter(r => r.t === 'end').every(r => typeof r.ms === 'number'))
+})
+t('live wire: failing gate gives FAIL row and exit 1', () => {
+  const root = wireRoot(true, 3)
+  assert.strictEqual(roundCli(root, 'gates', '--root', root, '--round', 'r1').status, 1)
+  assert.deepStrictEqual(liveRows(root).filter(r => r.t === 'end').map(r => r.status), ['FAIL'])
+})
+t('live wire: round id read from round.json, fix round gives RETRY', () => {
+  const root = wireRoot(true, 3)
+  put(root, '.scforge/state/round.json', JSON.stringify({ fixRounds: 1, seen: [], roundId: 'r1' }))
+  roundCli(root, 'gates', '--root', root)
+  assert.deepStrictEqual(liveRows(root).filter(r => r.t === 'end').map(r => r.status), ['RETRY'])
+  assert.strictEqual(JSON.parse(get(root, '.scforge/state/round.json')).roundId, 'r1')
+})
+t('live wire: flip emits verdict row', () => {
+  const root = wireRoot(true)
+  put(root, 'v.json', '{"feature":"f1","verdict":"andon","reason":"same failure twice"}')
+  assert.strictEqual(roundCli(root, 'flip', 'v.json', '--root', root, '--round', 'r1').status, 0)
+  const rows = liveRows(root)
+  assert.deepStrictEqual(rows.map(r => r.t + ':' + r.id), ['start:feature:f1', 'end:feature:f1'])
+  assert.strictEqual(rows[1].status, 'FAIL')
+})
+t('live wire: flip with invalid config still exits 0 and flips', () => {
+  const root = wireRoot(true)
+  put(root, '.scforge/config.json', JSON.stringify({ live: { bogus: 1 } }))
+  put(root, 'v.json', '{"feature":"f1","verdict":"pass"}')
+  assert.strictEqual(roundCli(root, 'flip', 'v.json', '--root', root, '--round', 'r1').status, 0)
+  assert.strictEqual(JSON.parse(get(root, '.scforge/state/features.json')).features[0].passes, true)
+})
+t('live wire: event subcommand kinds and bad kind', () => {
+  const root = wireRoot(true)
+  const ev = (...a) => roundCli(root, 'event', ...a, '--root', root, '--round', 'r1')
+  const calls = [
+    ['suite', '{"name":"r1","runId":"r1","planned":[],"xml":"","env":"dev","threads":1,"parallel":false}'],
+    ['info', '{"k":"branch","v":"b"}'],
+    ['stage', '{"id":"stage:plan","m":"plan","phase":"start"}'],
+    ['stage', '{"id":"stage:plan","m":"plan","phase":"end","kind":"pass","ms":4}'],
+    ['note', '{"id":"stage:plan","k":"a","v":"b"}'],
+    ['end', '{"name":"r1"}'],
+  ]
+  for (const c of calls) assert.strictEqual(ev(...c).status, 0, c[0])
+  assert.deepStrictEqual(liveRows(root).map(r => r.t), ['suite', 'info', 'start', 'end', 'note', 'suite-end'])
+  assert.strictEqual(liveRows(root)[2].cls, 'stage')
+  assert.strictEqual(ev('bogus', '{}').status, 2)
+})
+
+// live docs
+const liveOn = { live: { enabled: true, reports: 'out/rep' } }
+t('live docs: runpulse.json written when live on, idempotent', () => {
+  const root = mkdir()
+  gen(root, liveOn)
+  assert.deepStrictEqual(JSON.parse(get(root, 'runpulse.json')), { reports: 'out/rep' })
+  const before = snapshot(root)
+  gen(root, liveOn)
+  assert.deepStrictEqual(snapshot(root), before)
+})
+t('live docs: runpulse.json absent when live off', () => {
+  const root = mkdir()
+  gen(root)
+  assert.ok(!has(root, 'runpulse.json'))
+})
+t('live docs: uninstall removes runpulse.json', () => {
+  const root = mkdir()
+  gen(root, liveOn)
+  uninstall(root, 'scforge')
+  assert.ok(!has(root, 'runpulse.json'))
+})
+t('live docs: start.md has event calls and attach line', () => {
+  const s = fs.readFileSync(path.join(pluginDir, 'commands', 'start.md'), 'utf8')
+  for (const k of ['event suite', 'event stage', 'event end', 'runpulse.mjs attach']) assert.ok(s.includes(k), k)
+})
+
+// Xcode and Swift support: detection, configurable test globs, gate output tail.
+t('detect: Swift package proposes swift build and swift test', () => {
+  const root = mkdir()
+  put(root, 'Package.swift', '// swift-tools-version:6.0\n')
+  assert.deepStrictEqual(detect(root), { stack: 'swift', commands: { lint: '', typecheck: 'swift build', test: 'swift test' } })
+  put(root, '.swiftlint.yml', 'opt_in_rules: []\n')
+  assert.strictEqual(detect(root).commands.lint, 'swiftlint lint --strict --quiet')
+})
+
+t('detect: Xcode project uses the shared scheme and a macOS destination', () => {
+  const root = mkdir()
+  put(root, 'My App.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  put(root, 'My App.xcodeproj/xcshareddata/xcschemes/Recorder.xcscheme', '<Scheme/>\n')
+  const d = detect(root, offline)
+  assert.strictEqual(d.stack, 'xcode')
+  assert.strictEqual(d.commands.typecheck, `xcodebuild build -project "My App.xcodeproj" -scheme "Recorder" -destination 'platform=macOS' -quiet`)
+  assert.strictEqual(d.commands.test, `xcodebuild test -project "My App.xcodeproj" -scheme "Recorder" -destination 'platform=macOS' -quiet`)
+  assert.match(d.note, /scheme/)
+})
+
+t('detect: iOS-only Xcode project prefers the workspace and a simulator destination', () => {
+  const root = mkdir()
+  put(root, 'Shop.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  put(root, 'Shop.xcworkspace/contents.xcworkspacedata', '<Workspace/>\n')
+  put(root, 'Package.swift', '// swift-tools-version:6.0\n')
+  const d = detect(root, { ...offline, devices: () => [] })
+  assert.strictEqual(d.stack, 'xcode')
+  assert.match(d.commands.typecheck, /^xcodebuild build -workspace "Shop\.xcworkspace" -scheme "Shop" -destination 'generic\/platform=iOS Simulator'/)
+  assert.match(d.commands.test, /-destination 'platform=iOS Simulator,name=[^']+'/)
+  assert.match(d.note, /simctl/)
+})
+
+t('detect: Xcode 27 project.xcproj format is read for the platform', () => {
+  const root = mkdir()
+  put(root, 'Cam.xcodeproj/project.xcproj', '{\n  "settings": { "SDKROOT": "iphoneos" },\n  "watch": { "SDKROOT": "watchos" }\n}\n')
+  assert.match(detect(root, { ...offline, devices: () => [] }).commands.test, /platform=iOS Simulator/)
+  put(root, 'Cam.xcodeproj/project.xcproj', '{ "SDKROOT": "iphoneos", "mac": { "SDKROOT" : "macosx" } }\n')
+  assert.match(detect(root, { ...offline, devices: () => [] }).commands.test, /platform=macOS/)
+})
+
+t('detect: iOS project prefers a connected iPhone over the simulator', () => {
+  const root = mkdir()
+  put(root, 'Cam.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  const dev = [{ udid: '00008120-AAAA', name: 'iPhone', developerMode: 'disabled' }]
+  const d = detect(root, { ...offline, devices: () => dev })
+  assert.match(d.commands.typecheck, /-destination 'generic\/platform=iOS' -quiet$/)
+  assert.match(d.commands.test, /-destination 'platform=iOS,id=00008120-AAAA' -quiet$/)
+  assert.match(d.note, /00008120-AAAA/)
+  assert.match(d.note, /Developer Mode/)
+  assert.ok(!/Developer Mode/.test(detect(root, { ...offline, devices: () => [{ ...dev[0], developerMode: 'enabled' }] }).note))
+})
+
+t('detect: iOS plus macOS project uses a connected iPhone, else macOS', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.xcproj', '{ "a": { "SDKROOT": "iphoneos" }, "b": { "SDKROOT": "macosx" } }\n')
+  assert.match(detect(root, { ...offline, devices: () => [{ udid: 'X1', name: 'iPhone', developerMode: 'enabled' }] }).commands.test, /platform=iOS,id=X1/)
+  assert.match(detect(root, { ...offline, devices: () => [] }).commands.test, /platform=macOS/)
+})
+
+t('detect: device probe runs only for iOS projects', () => {
+  const root = mkdir()
+  put(root, 'Mac.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  assert.match(detect(root, { ...offline, devices: () => { throw new Error('probed') } }).commands.test, /platform=macOS/)
+})
+
+t('detect: parseDevices keeps paired, connected, physical iOS devices only', () => {
+  const dev = (platform, reality, pairing, tunnel, udid) => ({
+    hardwareProperties: { platform, reality, udid, deviceType: 'iPhone' },
+    connectionProperties: { pairingState: pairing, tunnelState: tunnel },
+    deviceProperties: { name: 'Phone ' + udid, developerModeStatus: 'enabled' } })
+  const json = { result: { devices: [
+    dev('iOS', 'physical', 'paired', 'connected', 'A'), dev('watchOS', 'physical', 'paired', 'connected', 'B'),
+    dev('iOS', 'physical', 'unpaired', 'connected', 'C'), dev('iOS', 'physical', 'paired', 'unavailable', 'D')] } }
+  assert.deepStrictEqual(parseDevices(json), [{ udid: 'A', name: 'Phone A', developerMode: 'enabled' }])
+  assert.deepStrictEqual(parseDevices({}), [])
+})
+
+t('round: default test globs lock Xcode and Swift package tests', () => {
+  const globs = res({}).config.gates.test_globs
+  const changed = ['App/Model.swift', 'MyAppTests/ModelTests.swift', 'MyAppUITests/LaunchTests.swift', 'Tests/CoreTests/ParserTests.swift',
+    'Sub/KitTests/A.swift', 'Sources/Kit/FooTests.swift', 'test/a.js', 'tests/b.py', 'c.test.js', 'web/d.spec.ts']
+  assert.deepStrictEqual(lockedViolations(changed, globs), changed.slice(1))
+})
+
+t('round: ** followed by / also matches zero directories', () => {
+  assert.deepStrictEqual(lockedViolations(['a.test.js', 'x/a.test.js', 'a.js'], ['**/*.test.*']), ['a.test.js', 'x/a.test.js'])
+})
+
+t('resolve: empty gates.test_globs is restored to defaults with a fix', () => {
+  const r = res({ gates: { test_globs: [] } })
+  assert.ok(r.config.gates.test_globs.includes('tests/**'))
+  assert.ok(rules(r).includes('test-globs-empty'))
+  assert.deepStrictEqual(res({ gates: { test_globs: ['spec/**'] } }).config.gates.test_globs, ['spec/**'])
+})
+
+t('round: runGates keeps gates.tail_lines lines of output (default 20)', () => {
+  const node = c => `"${process.execPath}" -e "${c}"`
+  const many = node('for(let i=0;i<100;i++)console.log(i);process.exit(1)')
+  assert.strictEqual(runGates({ test: many }, os.tmpdir()).results[0].tail.split('\n').length, 20)
+  assert.strictEqual(runGates({ test: many }, os.tmpdir(), 60).results[0].tail.split('\n').length, 60)
+  assert.strictEqual(res({}).config.gates.tail_lines, 20)
+})
+
+t('guard: Xcode test target edited after the red commit is refused by default', () => {
+  const { root, g, red } = guardRepo()
+  put(root, 'MyAppTests/ModelTests.swift', 'import Testing\n'); g('add', '.')
+  const r = guardCli(root, red)
+  assert.strictEqual(r.status, 1, r.stderr)
+  assert.deepStrictEqual(JSON.parse(r.stdout).reasons.map(x => x.reason), ['locked'])
+})
+
+t('locked: uses gates.test_globs from config', () => {
+  const { root, g, red } = guardRepo()
+  put(root, '.scforge/config.json', JSON.stringify({ gates: { test_globs: ['spec/**'] } }))
+  put(root, 'spec/a.rb', 'x\n'); g('add', 'spec'); g('commit', '-q', '-m', 'spec')
+  const r = roundCli(root, 'locked', red)
+  assert.strictEqual(r.status, 1, r.stderr)
+  assert.deepStrictEqual(JSON.parse(r.stdout).violations, ['spec/a.rb'])
+})
+
+t('sdet writes only to the configured test paths', () => {
+  const s = get(pluginDir, 'agents/sdet.md')
+  assert.match(s, /gates\.test_globs/)
+  assert.ok(!/Write only under `tests\/`/.test(s))
+})
+
+t('detect: Xcode reports scheme and destination choices', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.xcproj', '{ "a": { "SDKROOT": "iphoneos" }, "b": { "SDKROOT": "macosx" } }\n')
+  put(root, 'Duo.xcodeproj/xcshareddata/xcschemes/Duo.xcscheme', '<Scheme/>\n')
+  const d = detect(root, { devices: () => [{ udid: 'U1', name: 'Phone', developerMode: 'enabled' }],
+    simulators: () => ['iPhone 18'], xcodeSchemes: () => ['Duo', 'Duo Mac'] })
+  assert.deepStrictEqual(d.xcode.schemes, ['Duo', 'Duo Mac'])
+  assert.strictEqual(d.xcode.scheme, 'Duo')
+  assert.strictEqual(d.xcode.container, '-project "Duo.xcodeproj"')
+  assert.deepStrictEqual(d.xcode.destinations.map(x => x.destination),
+    ['platform=iOS,id=U1', 'platform=iOS Simulator,name=iPhone 18', 'platform=macOS'])
+  assert.strictEqual(d.xcode.destination, 'platform=iOS,id=U1')
+  assert.match(d.xcode.destinations[0].label, /Phone/)
+})
+
+t('detect: an available simulator replaces the iPhone 17 guess', () => {
+  const root = mkdir()
+  put(root, 'Shop.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  const d = detect(root, { ...offline, simulators: () => ['iPhone 18 Pro'] })
+  assert.match(d.commands.test, /-destination 'platform=iOS Simulator,name=iPhone 18 Pro'/)
+  assert.ok(!/iPhone 17/.test(d.note))
+})
+
+t('detect: --type xcode with scheme and destination builds the gate commands', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.pbxproj', 'SDKROOT = iphoneos;\n')
+  const go = (destination) => detect(root, { ...offline, type: 'xcode', scheme: 'Duo Mac', destination })
+  assert.strictEqual(go('platform=macOS').commands.test, `xcodebuild test -project "Duo.xcodeproj" -scheme "Duo Mac" -destination 'platform=macOS' -quiet`)
+  assert.match(go('platform=iOS,id=Z9').commands.typecheck, /-destination 'generic\/platform=iOS' -quiet$/)
+  assert.match(go('platform=iOS Simulator,name=iPad Air').commands.typecheck, /-destination 'generic\/platform=iOS Simulator' -quiet$/)
+  assert.strictEqual(go('platform=iOS,id=Z9').xcode.destination, 'platform=iOS,id=Z9')
+})
+
+t('detect: --type forces a stack; impossible or unknown types throw', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  assert.deepStrictEqual(detect(root, { ...offline, type: 'node' }).commands, { lint: '', typecheck: '', test: 'npm test' })
+  assert.throws(() => detect(mkdir(), { ...offline, type: 'xcode' }), /no \.xcodeproj or \.xcworkspace/)
+  assert.throws(() => detect(root, { ...offline, type: 'cobol' }), /type must be one of node, xcode/)
+})
+
+t('detect: parseSimulators keeps available iPhones, newest runtime first', () => {
+  const json = { devices: {
+    'com.apple.CoreSimulator.SimRuntime.iOS-26-0': [{ name: 'iPhone 16', isAvailable: true }],
+    'com.apple.CoreSimulator.SimRuntime.iOS-27-2': [{ name: 'iPhone 18', isAvailable: true }, { name: 'iPad Air', isAvailable: true }, { name: 'iPhone 18 Pro', isAvailable: false }],
+    'com.apple.CoreSimulator.SimRuntime.watchOS-12-0': [{ name: 'Apple Watch', isAvailable: true }] } }
+  assert.deepStrictEqual(parseSimulators(json), ['iPhone 18', 'iPhone 16'])
+  assert.deepStrictEqual(parseSimulators({}), [])
+})
+
+t('cli: --detect --type xcode --scheme --destination prints commands; bad type exits 1', () => {
+  const root = mkdir()
+  put(root, 'Duo.xcodeproj/project.pbxproj', 'SDKROOT = macosx;\n')
+  const cli = (...a) => spawnSync(process.execPath, [path.join(pluginDir, 'bin', 'scforge-gen.js'), '--root', root, ...a],
+    { encoding: 'utf8', env: { ...process.env, SCFORGE_NO_PROBE: '1' } })
+  const r = cli('--detect', '--type', 'xcode', '--scheme', 'Duo', '--destination', 'platform=macOS')
+  assert.strictEqual(r.status, 0, r.stderr)
+  assert.strictEqual(JSON.parse(r.stdout).commands.test, `xcodebuild test -project "Duo.xcodeproj" -scheme "Duo" -destination 'platform=macOS' -quiet`)
+  const bad = cli('--detect', '--type', 'cobol')
+  assert.strictEqual(bad.status, 1)
+  assert.match(bad.stderr, /type must be one of/)
+})
+
+t('schema: project.type, project.xcode.scheme and destination', () => {
+  assert.deepStrictEqual(validate(schema, { project: { type: 'xcode', xcode: { scheme: 'Duo', destination: 'platform=macOS' } } }), [])
+  assert.ok(validate(schema, { project: { type: 'cobol' } }).length)
+})
+
+t('setup.md: project type question and Xcode section', () => {
+  const s = get(pluginDir, 'commands/setup.md')
+  for (const k of ['project.type', '--type', 'project.xcode.scheme', 'project.xcode.destination', 'xcodebuild -list', 'xcode-select -p', 'Developer Mode', 'assumed Node.js', 'npm init -y'])
+    assert.ok(s.includes(k), k)
 })
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
